@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+umask 077
+cd -P -- "$(dirname -- "$0")"
+unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE NODE_EXTRA_CA_CERTS
+
+# This optional check runs before Node starts. Never forward user arguments.
+if { [ "$#" -eq 1 ] && [ "$1" = binwalk ]; } ||
+   { [ "$#" -eq 2 ] && [ "$1" = --json ] && [ "$2" = binwalk ]; }; then
+  check_failed() {
+    if [ "$json" = yes ]; then
+      printf '{"error":"%s"}\n' "$1" >&2
+    else
+      printf '%s\n' "$1" >&2
+    fi
+    exit 1
+  }
+  json=no
+  if [ "$1" = --json ]; then json=yes; fi
+  tool=.tools/binwalk/binwalk
+  sample=.tools/binwalk/postcard.gz
+  [ -x "$tool" ] && [ ! -L "$tool" ] || check_failed 'Local Binwalk is unavailable.'
+  version=$("$tool" --version </dev/null 2>/dev/null) || check_failed 'Binwalk failed to start.'
+  [ "$version" = 'binwalk 3.1.0' ] || check_failed 'Unexpected Binwalk version.'
+  digest=f31fb2e0e33cfb9e26186ecacfef365a4db365729a9b64a4285e5778cb8bfeba
+  [ -f "$sample" ] && [ ! -L "$sample" ] &&
+    printf '%s  %s\n' "$digest" "$sample" | /usr/bin/shasum -a 256 -c - >/dev/null 2>&1 ||
+    check_failed 'The training sample is missing or changed.'
+  result=$(NO_COLOR=1 "$tool" "$sample" </dev/null 2>/dev/null) || check_failed 'Binwalk sample check failed.'
+  case "$result" in
+    *"gzip compressed data"*) ;;
+    *) check_failed 'Binwalk did not recognize the training sample.' ;;
+  esac
+  if [ "$json" = yes ]; then
+    printf '%s\n' '{"tool":"binwalk","version":"3.1.0","sample":"postcard.gz","format":"gzip","verified":true}'
+  else
+    printf '%s\n' 'Binwalk 3.1.0 recognized the practice postcard as gzip.'
+  fi
+  exit 0
+fi
+
+if [ -L .flag-hunter ]; then
+  echo "Use a regular project data directory." >&2
+  exit 1
+fi
+mkdir -p .flag-hunter
+exec node --permission --allow-fs-read="$PWD/src" --allow-fs-read="$PWD/vendor/rea" \
+  --allow-fs-read="$PWD/.flag-hunter" --allow-fs-write="$PWD/.flag-hunter" \
+  src/cli.mjs "$@"
